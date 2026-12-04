@@ -13,9 +13,16 @@ let n=a.slice(5), fixed=n, changed=false;
 // Strong trailing OCR filler pattern: three or more C/filler characters, with
 // at least two C characters. A single terminal C (MARC) is never stripped.
 // Preserve a genuine C immediately before a clearly printed filler run.
-fixed=fixed.replace(/(?:C{3,}|[<C]{4,})$/, tail=>{
-  if(!tail.includes('C') || (tail.match(/C/g)||[]).length<2)return tail;
-  if(/^C<+$/.test(tail))return tail;
+// Treat a sustained trailing filler-like run as padding, including mixed C/<.
+// Preserve a single terminal C before genuine fillers (MARC, ERIC).
+fixed=fixed.replace(/[C<]{3,}$/, tail=>{
+  const count=(tail.match(/C/g)||[]).length;
+  if(count<2)return tail;
+  // A single leading C followed by a printed filler belongs to the name;
+  // later C characters in the padding are likely OCR errors.
+  if(/^C</.test(tail))return 'C'+tail.slice(1).replace(/C/g,'<');
+  // An all-C run is ambiguous: correct only three or more consecutive Cs.
+  if(/^C+$/.test(tail)&&tail.length<3)return tail;
   return tail.replace(/C/g,'<');
 });
 // Repair only an embedded C between actual fillers; avoid consuming a C
@@ -29,6 +36,8 @@ if(sep<0){surname=clean(fixed.replace(/<+$/,''));warnings.push('Name separator u
 else{
  surname=clean(fixed.slice(0,sep));
  let rest=fixed.slice(sep+2), end=rest.indexOf('<<');
+ // Four consecutive C characters are a strong padding signal even with OCR noise after them.
+ let suspect=rest.search(/C{4,}/);if(suspect>=0&&(end<0||suspect<end)){end=suspect;warnings.push('Likely C filler run ignored. Verify the name ending.');}
  // Once the given-name field ends, ignore everything in the padding area.
  if(end>=0){if(/[A-Z0-9]/.test(rest.slice(end)))warnings.push('Text after name filler ignored. Verify names.');rest=rest.slice(0,end);}
  given=clean(rest);
