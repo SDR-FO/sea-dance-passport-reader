@@ -3,13 +3,26 @@ const keys=['surname','given','number','nationality','birth','sex','expiry','iss
 function check(s){return [...s].reduce((a,c,i)=>a+Math.max(0,'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.indexOf(c))*[7,3,1][i%3],0)%10}
 function num(s){return s.replace(/O/g,'0').replace(/[IL]/g,'1').replace(/Z/g,'2').replace(/S/g,'5').replace(/B/g,'8')}
 function date(s){if(!/^\d{6}$/.test(s))return '';let m=+s.slice(2,4),d=+s.slice(4);return m>=1&&m<=12&&d>=1&&d<=31?s.slice(4)+'/'+s.slice(2,4)+'/'+s.slice(0,2):''}
+function country(s){return /^D[<C]{0,2}$/.test(s)?'DEU':s;}
 function parse(text){
-let lines=text.toUpperCase().split(/\r?\n/).map(s=>s.replace(/[«‹〈]/g,'<').replace(/[^A-Z0-9<]/g,'')).filter(s=>s.length>=30);
+let source=text.toUpperCase().split(/\r?\n/).map(s=>s.replace(/[«‹〈]/g,'<'));
+let rows=source.map(s=>({original:s,compact:s.replace(/[^A-Z0-9<]/g,'')})).filter(r=>r.compact.length>=30);
+let lines=rows.map(r=>r.compact);
 let a=lines.find(s=>/^P[A-Z<][A-Z<]{3}/.test(s)),b=a&&lines[lines.indexOf(a)+1];if(!a||!b)return null;
 let original=a+'\n'+b, warnings=[];
 // TD3 name area: surname << given names < additional names << trailing padding.
 // Never globally replace C; genuine letters must survive. Names have no checksum.
 let n=a.slice(5), fixed=n, changed=false;
+// OCR whitespace is only evidence, never a dictionary-based guess.
+let nameSource=rows[lines.indexOf(a)].original.trim();
+let compactCount=0, spaced='';
+for(let i=0;i<nameSource.length;i++){
+ let ch=nameSource[i];
+ if(/[A-Z0-9<]/.test(ch)){compactCount++;if(compactCount>5)spaced+=ch;}
+ else if(/\s/.test(ch)&&compactCount>5){let before=nameSource.slice(0,i).trimEnd().slice(-1),after=nameSource.slice(i).trimStart()[0]||'';if(/[A-Z]/.test(before)&&/[A-Z]/.test(after)&&!spaced.endsWith('<'))spaced+='<';}
+}
+if(spaced!==n&&spaced.length<=39&&fixed.includes('<<')){fixed=spaced;warnings.push('OCR spaces interpreted as name separators; verify names.');}
+
 // Strong trailing OCR filler pattern: three or more C/filler characters, with
 // at least two C characters. A single terminal C (MARC) is never stripped.
 // Preserve a genuine C immediately before a clearly printed filler run.
@@ -44,8 +57,10 @@ else{
 }
 changed=fixed!==n;
 if(changed)warnings.push('Likely C-to-filler corrections in name line. Verify names.');
-let fields={surname,given,issuer:a.slice(2,5)};
+if(given&&!given.includes(' '))warnings.push('Verify given-name spacing against the printed passport; missing separators cannot be recovered with certainty.');
+if(a.length===44&&/[A-Z]$/.test(fixed))warnings.push('Name may be truncated in MRZ; compare printed name.');
+let fields={surname,given,issuer:country(a.slice(2,5))};
 let ok=false,checks=[];
-if(b.length===44){let birth=num(b.slice(13,19)),exp=num(b.slice(21,27)),p=b.slice(0,9);checks=[check(p)===+num(b[9]),check(birth)===+num(b[19]),check(exp)===+num(b[27])];Object.assign(fields,{number:clean(p),nationality:b.slice(10,13),birth:date(birth),sex:b[20],expiry:date(exp)});ok=a.length===44&&checks.every(Boolean)&&!!fields.birth&&!!fields.expiry&&/^[MF<X]$/.test(fields.sex)&&fixed.includes('<<')}
+if(b.length===44){let birth=num(b.slice(13,19)),exp=num(b.slice(21,27)),p=b.slice(0,9);checks=[check(p)===+num(b[9]),check(birth)===+num(b[19]),check(exp)===+num(b[27])];Object.assign(fields,{number:clean(p),nationality:country(b.slice(10,13)),birth:date(birth),sex:b[20],expiry:date(exp)});let optional=b.slice(28,42),opt=b[42];checks.push((/^<+$/.test(optional)&&['<','0'].includes(opt))||check(optional)===+opt,check(b.slice(0,10)+b.slice(13,20)+b.slice(21,43))===+b[43]);ok=a.length===44&&checks.every(Boolean)&&!!fields.birth&&!!fields.expiry&&/^[MF<X]$/.test(fields.sex)&&fixed.includes('<<')}
 return {fields,ok,checks,raw:original,corrected:a.slice(0,5)+fixed+'\n'+b,warnings,score:Object.values(fields).filter(Boolean).length+checks.filter(Boolean).length*3+(ok?30:0)}
-}root.MRZ={parse,check,keys};if(typeof module!=='undefined')module.exports=root.MRZ})(typeof window!=='undefined'?window:globalThis);
+}root.MRZ={parse,check,keys,country};if(typeof module!=='undefined')module.exports=root.MRZ})(typeof window!=='undefined'?window:globalThis);
